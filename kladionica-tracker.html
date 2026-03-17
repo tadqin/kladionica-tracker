@@ -22,9 +22,12 @@
     .brow:hover { background: #161c24 !important; }
     .tag { display:inline-block; padding:2px 8px; border-radius:3px; font-size:11px; font-weight:700; font-family:'JetBrains Mono',monospace; }
     .mono { font-family: 'JetBrains Mono', monospace; }
-    /* Safe area for iPhone notch */
-    #topbar { padding-top: env(safe-area-inset-top); }
-    #content { padding-bottom: env(safe-area-inset-bottom); }
+    /* Safe area for iPhone notch / Dynamic Island */
+    #content { 
+      padding-bottom: calc(env(safe-area-inset-bottom) + 20px);
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
   </style>
 </head>
 <body>
@@ -164,10 +167,12 @@ function buildTopbar() {
     const label = v==="add" ? (state.editingId ? "EDIT" : "+ NEW") : v.toUpperCase();
     return `<button data-nav="${v}" style="background:${active?"#e63946":"transparent"};color:${active?"#fff":"#8892a0"};border:none;padding:5px 10px;border-radius:4px;font-family:inherit;font-weight:700;font-size:11px;letter-spacing:1.5px;cursor:pointer;">${label}</button>`;
   }).join("");
-  return `<div id="topbar" style="background:#0d1117;border-bottom:1px solid #1e2530;padding:0 14px;display:flex;align-items:center;gap:2px;min-height:52px;position:sticky;top:0;z-index:100;flex-wrap:wrap;">
-    <div style="font-weight:800;font-size:15px;color:#fff;margin-right:12px;">&#9651; KLADIONICA<span style="color:#e63946;">TRACKER</span></div>
-    ${btns}
-    <button id="syncBtn" onclick="manualSync()" style="margin-left:auto;background:#0a1a2a;border:1px solid #1e3048;color:#4fc3f7;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;" title="Sync with cloud">&#9729; SYNC</button>
+  return `<div id="topbar" style="background:#0d1117;border-bottom:1px solid #1e2530;padding:env(safe-area-inset-top) 14px 0;position:sticky;top:0;z-index:100;">
+    <div style="display:flex;align-items:center;gap:2px;height:52px;">
+      <div style="font-weight:800;font-size:15px;color:#fff;margin-right:12px;">&#9651; KLADIONICA<span style="color:#e63946;">TRACKER</span></div>
+      ${btns}
+      <button id="syncBtn" onclick="manualSync()" style="margin-left:auto;background:#0a1a2a;border:1px solid #1e3048;color:#4fc3f7;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;" title="Sync with cloud">&#9729; SYNC</button>
+    </div>
   </div>`;
 }
 
