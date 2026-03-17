@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="KladiTracker" />
+  <meta name="theme-color" content="#0a0c10" />
+  <title>KladiionicaTracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: #0a0c10; color: #e8eaf0; font-family: 'Syne', sans-serif; font-size: 14px; -webkit-tap-highlight-color: transparent; }
+    input, select, button, textarea { font-family: inherit; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #e63946 !important; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-thumb { background: #2a3140; border-radius: 2px; }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+    .fadeIn { animation: fadeIn 0.25s ease; }
+    .brow:hover { background: #161c24 !important; }
+    .tag { display:inline-block; padding:2px 8px; border-radius:3px; font-size:11px; font-weight:700; font-family:'JetBrains Mono',monospace; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    /* Safe area for iPhone notch */
+    #topbar { padding-top: env(safe-area-inset-top); }
+    #content { padding-bottom: env(safe-area-inset-bottom); }
+  </style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+// ── Supabase config ────────────────────────────────────────────────────────
+const SUPABASE_URL = "https://byuwsqzsobwijnpdgion.supabase.co";
+const SUPABASE_KEY = "sb_publishable_U5FyRMT22qXA4hWiWnO_Iw_ShIDSmiy";
+
+async function dbLoad() {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/bets?id=eq.0&select=data`, {
+      headers: { "apikey": SUPABASE_KEY, "Authorization": "Bearer " + SUPABASE_KEY }
+    });
+    const rows = await res.json();
+    if (rows && rows[0] && Array.isArray(rows[0].data) && rows[0].data.length > 0) {
+      return rows[0].data;
+    }
+  } catch(e) { console.warn("Supabase load failed, using local", e); }
+  return null;
+}
+
+async function dbSave(bets) {
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/bets?id=eq.0`, {
+      method: "PATCH",
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": "Bearer " + SUPABASE_KEY,
+        "Content-Type": "application/json",
+        "Prefer": "return=minimal"
+      },
+      body: JSON.stringify({ data: bets, updated_at: new Date().toISOString() })
+    });
+  } catch(e) { console.warn("Supabase save failed", e); }
+  // Always keep localStorage as fallback
+  try { localStorage.setItem("kt_bets", JSON.stringify(bets)); } catch(e) {}
+}
+
+// ── Data & helpers ─────────────────────────────────────────────────────────
+const BOOKMAKERS = ["SuperSport","Prva Sportska Kladionica","Hattrick","Bet365.hr","Other"];
+const BET_TYPES  = ["single","parlay","system"];
+const RESULTS    = ["win","loss","void","pending"];
+
+function fmt(n, d=2) { return Number(n).toFixed(d); }
+function pct(a, b)   { if (!b) return "0%"; return ((a/b)*100).toFixed(1)+"%"; }
+function esc(s)      { return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+function calcTax(stake, odds) {
+  const MT = stake * 0.05;
+  const es = stake - MT;
+  const gross = es * odds;
+  const net = gross - es;
+  let tax = 0;
+  if (net > 0) {
+    tax = Math.min(net,1500)*0.10 + (net>1500?Math.min(net-1500,2500)*0.15:0) + (net>4000?Math.min(net-4000,66000)*0.20:0);
+  }
+  const payout = gross - tax;
+  return { MT, es, gross, net, tax, payout, profit: payout - stake };
+}
+
+function parseImport(code) {
+  const clean = code.trim().replace(/^IMPORT:/i,"").trim();
+  return JSON.parse(atob(clean));
+}
+
+// ── State ──────────────────────────────────────────────────────────────────
+function loadBetsLocal() {
+  try {
+    const s = localStorage.getItem("kt_bets");
+    if (s) { const p = JSON.parse(s); if (Array.isArray(p) && p.length) return p; }
+  } catch(e) {}
+  return [
+    { id:1, date:"2026-03-10", bookmaker:"SuperSport", type:"single", stake:20, odds:2.45, result:"win", country:"England", competition:"Premier League", club:"Arsenal", player:"", notes:"Arsenal vs Chelsea - Arsenal Win" },
+    { id:2, date:"2026-03-12", bookmaker:"SuperSport", type:"parlay", stake:15, odds:8.20, result:"loss", country:"Multiple", competition:"Multiple", club:"Multiple", player:"", notes:"3-fold: Man City / Real Madrid / Bayern", legs:[{country:"England",competition:"Premier League",club:"Man City",player:"",notes:"Man City Win",odds:1.80,result:"win"},{country:"Spain",competition:"La Liga",club:"Real Madrid",player:"",notes:"Real Madrid Win",odds:1.90,result:"win"},{country:"Germany",competition:"Bundesliga",club:"Bayern",player:"",notes:"Bayern Win",odds:2.40,result:"loss"}] },
+    { id:3, date:"2026-03-13", bookmaker:"Prva Sportska Kladionica", type:"single", stake:50, odds:1.85, result:"win", country:"Croatia", competition:"HNL", club:"Dinamo Zagreb", player:"", notes:"Dinamo vs Hajduk - Over 2.5" },
+    { id:4, date:"2026-03-14", bookmaker:"SuperSport", type:"single", stake:10, odds:3.10, result:"win", country:"Spain", competition:"La Liga", club:"Barcelona", player:"Yamal", notes:"Yamal anytime scorer" },
+    { id:5, date:"2026-03-15", bookmaker:"Prva Sportska Kladionica", type:"parlay", stake:25, odds:5.50, result:"pending", country:"Multiple", competition:"Champions League", club:"Multiple", player:"", notes:"UCL double: PSG / Inter", legs:[{country:"France",competition:"Champions League",club:"PSG",player:"",notes:"PSG Win",odds:2.20,result:"pending"},{country:"Italy",competition:"Champions League",club:"Inter",player:"",notes:"Inter Win",odds:2.50,result:"pending"}] },
+  ];
+}
+
+const state = {
+  bets: loadBetsLocal(), // start with local, then sync from Supabase
+  view: "dashboard",
+  filterBM: "All",
+  filterType: "All",
+  filterGroup: "competition",
+  sortKey: "date",
+  sortDir: "desc",
+  importCode: "",
+  importError: "",
+  editingId: null,
+  form: null,
+};
+
+function emptyForm() {
+  return { date: new Date().toISOString().slice(0,10), bookmaker:"SuperSport", type:"single", stake:"", odds:"", result:"pending", country:"", competition:"", club:"", player:"", notes:"" };
+}
+state.form = emptyForm();
+
+function saveBets(bets) {
+  state.bets = bets;
+  dbSave(bets);
+}
+
+// ── Render ─────────────────────────────────────────────────────────────────
+function render() {
+  document.getElementById("app").innerHTML = buildApp();
+  bindEvents();
+}
+
+function rc(r) {
+  if (r==="win") return "#00e676";
+  if (r==="loss") return "#ff5252";
+  if (r==="pending") return "#ffb300";
+  return "#888";
+}
+
+function buildApp() {
+  return `
+  <div style="min-height:100vh;background:#0a0c10;color:#e8eaf0;">
+    ${buildTopbar()}
+    <div id="content" style="max-width:1100px;margin:0 auto;padding:16px 14px 40px;">
+      ${state.view==="dashboard" ? buildDashboard() :
+        state.view==="log"       ? buildLog() :
+        state.view==="add"       ? buildAdd() :
+                                   buildAnalysis()}
+    </div>
+  </div>`;
+}
+
+function buildTopbar() {
+  const views = ["dashboard","log","add","analysis"];
+  const btns = views.map(v => {
+    const active = state.view === v;
+    const label = v==="add" ? (state.editingId ? "EDIT" : "+ NEW") : v.toUpperCase();
+    return `<button data-nav="${v}" style="background:${active?"#e63946":"transparent"};color:${active?"#fff":"#8892a0"};border:none;padding:5px 10px;border-radius:4px;font-family:inherit;font-weight:700;font-size:11px;letter-spacing:1.5px;cursor:pointer;">${label}</button>`;
+  }).join("");
+  return `<div id="topbar" style="background:#0d1117;border-bottom:1px solid #1e2530;padding:0 14px;display:flex;align-items:center;gap:2px;min-height:52px;position:sticky;top:0;z-index:100;flex-wrap:wrap;">
+    <div style="font-weight:800;font-size:15px;color:#fff;margin-right:12px;">&#9651; KLADIONICA<span style="color:#e63946;">TRACKER</span></div>
+    ${btns}
+    <button id="syncBtn" onclick="manualSync()" style="margin-left:auto;background:#0a1a2a;border:1px solid #1e3048;color:#4fc3f7;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;" title="Sync with cloud">&#9729; SYNC</button>
+  </div>`;
+}
+
+// ── DASHBOARD ──────────────────────────────────────────────────────────────
+function buildDashboard() {
+  const bets = state.bets;
+  const settled = bets.filter(b=>b.result==="win"||b.result==="loss");
+  const wins = settled.filter(b=>b.result==="win");
+  const totalStaked = bets.filter(b=>b.result!=="void").reduce((s,b)=>s+Number(b.stake),0);
+  const totalProfit = settled.reduce((s,b)=>{ const t=calcTax(Number(b.stake),Number(b.odds)); return s+(b.result==="win"?t.profit:-Number(b.stake)); },0);
+  const totalRet = settled.filter(b=>b.result==="win").reduce((s,b)=>s+calcTax(Number(b.stake),Number(b.odds)).payout,0);
+  const roi = totalStaked>0?(totalProfit/totalStaked)*100:0;
+
+  const kpis = [
+    {l:"Total Staked",v:`€${fmt(totalStaked)}`,s:`${bets.length} bets`},
+    {l:"Net Profit",v:`${totalProfit>=0?"+":""}€${fmt(totalProfit)}`,s:`ROI ${fmt(roi)}%`,c:totalProfit>=0?"#00e676":"#ff5252"},
+    {l:"Returned",v:`€${fmt(totalRet)}`,s:"after all taxes"},
+    {l:"Win Rate",v:pct(wins.length,settled.length),s:`${wins.length}W / ${settled.length-wins.length}L`},
+    {l:"Pending",v:`${bets.filter(b=>b.result==="pending").length}`,s:"active"},
+    {l:"Parlays",v:`${bets.filter(b=>b.type==="parlay").length}`,s:`${bets.filter(b=>b.type==="single").length} singles`},
+  ];
+
+  const kpiHtml = kpis.map(k=>`
+    <div style="background:#0d1117;border:1px solid #1e2530;border-radius:10px;padding:14px 16px;">
+      <div style="font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:6px;">${k.l}</div>
+      <div style="font-size:22px;font-weight:800;color:${k.c||"#fff"};letter-spacing:-0.5px;line-height:1;">${k.v}</div>
+      <div style="color:#556070;font-size:11px;margin-top:5px;font-family:'JetBrains Mono';">${k.s}</div>
+    </div>`).join("");
+
+  const recent = getFiltered().slice(0,6);
+
+  return `<div class="fadeIn">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:18px;">${kpiHtml}</div>
+    <div style="background:linear-gradient(135deg,#1a0f0f,#1e1208);border:1px solid #3d1f1f;border-radius:10px;padding:10px 16px;margin-bottom:16px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+      <span style="color:#e63946;font-weight:800;font-size:10px;letter-spacing:1px;text-transform:uppercase;">&#127462;&#127479; Croatian Tax</span>
+      <span style="font-size:11px;color:#a08060;">M.T. 5% on stake</span>
+      <span style="font-size:11px;color:#a08060;">10% (0-1.5k) &middot; 15% (1.5k-4k) &middot; 20% (4k-70k)</span>
+    </div>
+    ${buildImportPanel()}
+    <div style="font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:10px;">Recent Bets</div>
+    ${buildBetTable(recent)}
+  </div>`;
+}
+
+// ── LOG ────────────────────────────────────────────────────────────────────
+function buildLog() {
+  const bets = getFiltered();
+  const bmOpts = ["All",...BOOKMAKERS].map(o=>`<option value="${esc(o)}" ${state.filterBM===o?"selected":""}>${esc(o)}</option>`).join("");
+  const typeOpts = ["All",...BET_TYPES].map(o=>`<option value="${esc(o)}" ${state.filterType===o?"selected":""}>${esc(o)}</option>`).join("");
+  const sortOpts = ["date","stake","odds","result","bookmaker"].map(k=>`<option value="${k}" ${state.sortKey===k?"selected":""}>Sort: ${k}</option>`).join("");
+
+  return `<div class="fadeIn">
+    <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
+      <div style="font-weight:800;font-size:18px;margin-right:auto;">Bet Log</div>
+      <select id="filterBM" style="background:#0d1117;border:1px solid #2a3140;color:#e8eaf0;border-radius:6px;padding:5px 8px;font-size:12px;">${bmOpts}</select>
+      <select id="filterType" style="background:#0d1117;border:1px solid #2a3140;color:#e8eaf0;border-radius:6px;padding:5px 8px;font-size:12px;">${typeOpts}</select>
+      <select id="sortKey" style="background:#0d1117;border:1px solid #2a3140;color:#e8eaf0;border-radius:6px;padding:5px 8px;font-size:12px;">${sortOpts}</select>
+      <button id="sortDir" style="background:transparent;color:#556070;border:1px solid #2a3140;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;">${state.sortDir==="asc"?"A-Z":"Z-A"}</button>
+      <button id="clearAll" style="background:transparent;color:#ff5252;border:1px solid #4a1a1a;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;">Clear All</button>
+    </div>
+    ${buildBetTable(bets)}
+  </div>`;
+}
+
+// ── ADD/EDIT FORM ──────────────────────────────────────────────────────────
+function buildAdd() {
+  const f = state.form;
+  const title = state.editingId ? "Edit Bet" : "Add New Bet";
+
+  function fi(label, field, type="text") {
+    const val = esc(f[field]||"");
+    const extra = type==="number" ? 'step="0.01" ' : "";
+    const mStyle = type==="number" ? "font-family:'JetBrains Mono'," : "";
+    return `<div ${field==="notes"?'style="grid-column:1/-1"':""}>
+      <div style="font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:5px;">${label}</div>
+      <input type="${type}" ${extra}data-field="${field}" value="${val}" style="width:100%;background:#0d1117;border:1px solid #2a3140;border-radius:6px;color:#e8eaf0;padding:9px 11px;font-size:13px;${mStyle}" />
+    </div>`;
+  }
+
+  function fs(label, field, opts) {
+    const optHtml = opts.map(o=>`<option value="${esc(o)}" ${f[field]===o?"selected":""}>${o.charAt(0).toUpperCase()+o.slice(1)}</option>`).join("");
+    return `<div>
+      <div style="font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:5px;">${label}</div>
+      <select data-field="${field}" style="width:100%;background:#0d1117;border:1px solid #2a3140;border-radius:6px;color:#e8eaf0;padding:9px 11px;font-size:13px;">${optHtml}</select>
+    </div>`;
+  }
+
+  let taxHtml = "";
+  if (f.stake && f.odds) {
+    const t = calcTax(Number(f.stake), Number(f.odds));
+    const items = [["M.T. (5%)",`-€${fmt(t.MT)}`],["Eff. Stake",`€${fmt(t.es)}`],["Gross Payout",`€${fmt(t.gross)}`],["Net Winning",`€${fmt(t.net)}`],["Winnings Tax",`-€${fmt(t.tax)}`],["NET PAYOUT",`€${fmt(t.payout)}`]];
+    const cells = items.map(([l,v])=>`<div style="background:#0d1a2a;border-radius:6px;padding:7px 9px;"><div style="font-size:9px;color:#4a6070;font-weight:700;text-transform:uppercase;">${l}</div><div style="font-family:'JetBrains Mono';font-size:13px;font-weight:600;color:${l==="NET PAYOUT"?"#00e676":"#e8eaf0"};margin-top:2px;">${v}</div></div>`).join("");
+    const profitColor = t.profit>=0?"#00e676":"#ff5252";
+    const profitText = f.result==="win" ? `${t.profit>=0?"+":""}€${fmt(t.profit)} net profit if WIN` : `-€${fmt(Number(f.stake)||0)} if LOSS`;
+    taxHtml = `<div style="background:#0a1520;border:1px solid #1e3048;border-radius:10px;padding:14px;margin-top:14px;">
+      <div style="font-size:9px;color:#4fc3f7;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:10px;">Live Tax Breakdown</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;">${cells}</div>
+      <div style="margin-top:10px;padding:9px 12px;border-radius:6px;font-family:'JetBrains Mono';font-size:14px;font-weight:700;background:${t.profit>=0?"#0a1f10":"#1f0a0a"};border:1px solid ${t.profit>=0?"#1a4020":"#401a1a"};color:${profitColor};">${profitText}</div>
+    </div>`;
+  }
+
+  const canSave = f.stake && f.odds;
+
+  return `<div class="fadeIn" style="max-width:680px;">
+    <div style="font-weight:800;font-size:18px;margin-bottom:16px;">${title}</div>
+    ${!state.editingId ? buildImportPanel() : ""}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:11px;">
+      ${fi("Date","date","date")}
+      ${fi("Stake (€)","stake","number")}
+      ${fi("Odds (decimal)","odds","number")}
+      ${fi("Notes / Description","notes","text")}
+      ${fi("Country","country")}
+      ${fi("Competition","competition")}
+      ${fi("Club / Team","club")}
+      ${fi("Player (prop)","player")}
+      ${fs("Bookmaker","bookmaker",BOOKMAKERS)}
+      ${fs("Bet Type","type",BET_TYPES)}
+      ${fs("Result","result",RESULTS)}
+    </div>
+    ${taxHtml}
+    <div style="display:flex;gap:10px;margin-top:18px;">
+      <button id="saveBet" style="background:${canSave?"#e63946":"#2a2a2a"};color:${canSave?"#fff":"#555"};border:none;border-radius:7px;padding:11px 22px;font-family:inherit;font-weight:800;font-size:13px;cursor:${canSave?"pointer":"default"};">${state.editingId?"Save Changes":"Add Bet"}</button>
+      <button id="cancelAdd" style="background:transparent;color:#556070;border:1px solid #2a3140;border-radius:7px;padding:11px 18px;font-family:inherit;font-weight:700;font-size:13px;cursor:pointer;">Cancel</button>
+    </div>
+  </div>`;
+}
+
+// ── ANALYSIS ───────────────────────────────────────────────────────────────
+function buildAnalysis() {
+  const bets = state.bets;
+  const fg = state.filterGroup;
+
+  const entries = [];
+  bets.forEach(b => {
+    if (b.type==="parlay" && b.legs && b.legs.length>0) {
+      const ls = Number(b.stake)/b.legs.length;
+      b.legs.forEach(leg => entries.push({...b,...leg,stake:ls,_leg:true,result:leg.result,odds:leg.odds||1}));
+    } else {
+      entries.push(b);
+    }
+  });
+
+  const stats = {};
+  entries.forEach(b => {
+    if (fg==="player" && !b.player) return;
+    const key = b[fg] || "Unknown";
+    if (!stats[key]) stats[key] = {bets:0,wins:0,stake:0,profit:0};
+    const g = stats[key];
+    g.bets++;
+    if (b.result==="win") {
+      g.wins++;
+      g.profit += b._leg ? Number(b.stake)*(Number(b.odds)-1)*0.9 : calcTax(Number(b.stake),Number(b.odds)).profit;
+      g.stake += Number(b.stake);
+    } else if (b.result==="loss") {
+      g.profit -= Number(b.stake);
+      g.stake += Number(b.stake);
+    }
+  });
+
+  const arr = Object.entries(stats).map(([k,v])=>({key:k,...v,wr:v.bets?v.wins/v.bets:0})).sort((a,b)=>b.profit-a.profit);
+  const best = arr[0];
+  const worst = arr[arr.length-1];
+  const bestWR = [...arr].sort((a,b)=>b.wr-a.wr)[0];
+
+  const groupBtns = ["country","competition","club","player"].map(g=>
+    `<button data-group="${g}" style="background:${fg===g?"#e63946":"#0d1117"};color:${fg===g?"#fff":"#556070"};border:1px solid ${fg===g?"#e63946":"#2a3140"};border-radius:6px;padding:5px 12px;font-family:inherit;font-weight:700;font-size:10px;text-transform:uppercase;cursor:pointer;letter-spacing:1px;">${g}</button>`
+  ).join("");
+
+  const topCards = [
+    {l:"Biggest Edge",v:best?.key||"-",s:best?`+€${fmt(best.profit)}`:""},
+    {l:"Worst Area",v:worst?.key||"-",s:worst?`€${fmt(worst.profit)}`:"",c:"#ff5252"},
+    {l:"Best Win Rate",v:bestWR?.key||"-",s:bestWR?pct(bestWR.wins,bestWR.bets):""},
+  ].map(k=>`<div style="background:#0d1117;border:1px solid #1e2530;border-radius:10px;padding:14px 16px;">
+    <div style="font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:5px;">${k.l}</div>
+    <div style="font-weight:800;font-size:16px;color:${k.c||"#fff"};">${esc(k.v)}</div>
+    <div style="font-family:'JetBrains Mono';font-size:11px;color:#556070;margin-top:3px;">${k.s}</div>
+  </div>`).join("");
+
+  const tableRows = arr.map((g,i)=>`
+    <div class="brow" style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;padding:9px 14px;border-bottom:1px solid #0f1520;transition:background 0.15s;">
+      <div style="font-weight:700;font-size:13px;">${esc(g.key)}</div>
+      <div style="font-family:'JetBrains Mono';font-size:12px;">${g.bets}</div>
+      <div style="font-family:'JetBrains Mono';font-size:12px;">${pct(g.wins,g.bets)}</div>
+      <div style="font-family:'JetBrains Mono';font-size:12px;">€${fmt(g.stake)}</div>
+      <div style="font-family:'JetBrains Mono';font-size:12px;font-weight:700;color:${g.profit>=0?"#00e676":"#ff5252"};">${g.profit>=0?"+":""}€${fmt(g.profit)}</div>
+    </div>`).join("");
+
+  const typeCards = ["single","parlay"].map(type=>{
+    const tb = bets.filter(b=>b.type===type);
+    const ts = tb.filter(b=>b.result==="win"||b.result==="loss");
+    const tw = ts.filter(b=>b.result==="win");
+    const tStake = tb.reduce((s,b)=>s+Number(b.stake),0);
+    const tProfit = ts.reduce((s,b)=>{ const t=calcTax(Number(b.stake),Number(b.odds)); return s+(b.result==="win"?t.profit:-Number(b.stake)); },0);
+    const items = [["Bets",tb.length],["Win Rate",pct(tw.length,ts.length)],["Staked",`€${fmt(tStake)}`],["Profit",`${tProfit>=0?"+":""}€${fmt(tProfit)}`]];
+    const cells = items.map(([l,v])=>`<div>
+      <div style="font-size:9px;color:#3a4550;font-weight:700;text-transform:uppercase;letter-spacing:1px;">${l}</div>
+      <div style="font-family:'JetBrains Mono';font-size:16px;font-weight:700;color:${l==="Profit"?(tProfit>=0?"#00e676":"#ff5252"):"#e8eaf0"};margin-top:2px;">${v}</div>
+    </div>`).join("");
+    return `<div style="background:#0d1117;border:1px solid #1e2530;border-radius:10px;padding:16px;">
+      <div style="font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:12px;">${type==="parlay"?"Parlays":"Singles"}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">${cells}</div>
+    </div>`;
+  }).join("");
+
+  return `<div class="fadeIn">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+      <div style="font-weight:800;font-size:18px;margin-right:auto;">Edge Analysis</div>
+      ${groupBtns}
+    </div>
+    <div style="font-size:11px;color:#556070;margin-bottom:14px;font-style:italic;">Parlay legs split individually — each leg tracked per competition/club/country.</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:16px;">${topCards}</div>
+    <div style="background:#0d1117;border:1px solid #1e2530;border-radius:10px;overflow:hidden;margin-bottom:16px;">
+      <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;padding:8px 14px;border-bottom:1px solid #1e2530;font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">
+        <div>${fg}</div><div>Bets</div><div>Win%</div><div>Staked</div><div>Profit</div>
+      </div>
+      ${arr.length===0?'<div style="padding:28px;text-align:center;color:#3a4550;">No data yet</div>':tableRows}
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">${typeCards}</div>
+  </div>`;
+}
+
+// ── BET TABLE ──────────────────────────────────────────────────────────────
+function buildBetTable(bets) {
+  if (!bets.length) return `<div style="background:#0d1117;border:1px solid #1e2530;border-radius:10px;padding:36px;text-align:center;color:#2a3140;">No bets yet</div>`;
+
+  const cols = "80px 100px 66px 58px 60px 72px minmax(90px,1fr) 100px";
+  const header = `<div style="display:grid;grid-template-columns:${cols};padding:7px 12px;border-bottom:1px solid #1e2530;font-size:9px;color:#556070;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;min-width:660px;">
+    <div>Date</div><div>Bookmaker</div><div>Type</div><div>Stake</div><div>Odds</div><div>Profit</div><div>Notes</div><div>Result</div>
+  </div>`;
+
+  const rows = bets.map(bet => {
+    const tax = calcTax(Number(bet.stake), Number(bet.odds));
+    const profit = bet.result==="win" ? tax.profit : bet.result==="loss" ? -Number(bet.stake) : null;
+    const profitStr = profit===null ? "-" : (profit>=0?"+":"")+"€"+Math.abs(profit).toFixed(2);
+    const profitColor = profit===null?"#556070":profit>=0?"#00e676":"#ff5252";
+    const tagBg = bet.type==="parlay"?"#1a1a40":"#0a1a0a";
+    const tagColor = bet.type==="parlay"?"#7986cb":"#66bb6a";
+    const tagBorder = bet.type==="parlay"?"#2a2a5a":"#1a3a1a";
+    const bm = (bet.bookmaker||"").replace("Prva Sportska Kladionica","PSK");
+    const resultOpts = RESULTS.map(r=>`<option value="${r}" ${bet.result===r?"selected":""} style="color:#e8eaf0;">${r.toUpperCase()}</option>`).join("");
+
+    return `<div class="brow" style="display:grid;grid-template-columns:${cols};padding:8px 12px;border-bottom:1px solid #0f1520;min-width:660px;align-items:center;transition:background 0.15s;">
+      <div style="font-family:'JetBrains Mono';font-size:11px;color:#556070;">${esc(bet.date)}</div>
+      <div style="font-size:11px;font-weight:600;">${esc(bm)}</div>
+      <div><span class="tag" style="background:${tagBg};color:${tagColor};border:1px solid ${tagBorder};">${esc(bet.type)}</span></div>
+      <div style="font-family:'JetBrains Mono';font-size:12px;font-weight:600;">€${bet.stake}</div>
+      <div style="font-family:'JetBrains Mono';font-size:12px;">${Number(bet.odds).toFixed(2)}</div>
+      <div style="font-family:'JetBrains Mono';font-size:12px;font-weight:700;color:${profitColor};">${profitStr}</div>
+      <div style="font-size:11px;color:#7a8898;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(bet.notes)}">${esc(bet.notes)}</div>
+      <div style="display:flex;gap:4px;align-items:center;">
+        <select data-result-id="${bet.id}" style="background:#161c24;border:1px solid #2a3140;color:${rc(bet.result)};border-radius:5px;padding:3px 4px;font-family:'JetBrains Mono';font-size:10px;font-weight:700;cursor:pointer;">${resultOpts}</select>
+        <button data-edit-id="${bet.id}" style="background:none;border:none;color:#4a5a6a;cursor:pointer;font-size:13px;">&#9998;</button>
+        <button data-del-id="${bet.id}" style="background:none;border:none;color:#4a5a6a;cursor:pointer;font-size:13px;">&#128465;</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  return `<div style="background:#0d1117;border:1px solid #1e2530;border-radius:10px;overflow-x:auto;">${header}${rows}</div>`;
+}
+
+// ── IMPORT PANEL ───────────────────────────────────────────────────────────
+function buildImportPanel() {
+  return `<div style="background:#0d1117;border:1px solid #1e2530;border-radius:10px;padding:14px 16px;margin-bottom:16px;">
+    <div style="font-size:9px;color:#e63946;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:6px;">AI SLIP IMPORT</div>
+    <div style="font-size:12px;color:#7a8898;margin-bottom:10px;line-height:1.5;">
+      Share your betslip screenshot in the Claude chat &rarr; get an <span style="color:#00e676;font-family:'JetBrains Mono';">IMPORT:xxxx</span> code &rarr; paste below.
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <input id="importInput" value="${esc(state.importCode)}" placeholder="Paste IMPORT:... code here" style="flex:1;min-width:180px;background:#161c24;border:1px solid #2a3140;border-radius:6px;color:#e8eaf0;padding:8px 11px;font-family:'JetBrains Mono';font-size:12px;" />
+      <button id="doImport" style="background:#e63946;color:#fff;border:none;border-radius:6px;padding:8px 16px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;">Import</button>
+    </div>
+    ${state.importError?`<div style="color:#ff5252;font-size:12px;margin-top:8px;font-family:'JetBrains Mono';">${esc(state.importError)}</div>`:""}
+  </div>`;
+}
+
+// ── Filters & sort ─────────────────────────────────────────────────────────
+function getFiltered() {
+  return state.bets
+    .filter(b => state.filterBM==="All" || b.bookmaker===state.filterBM)
+    .filter(b => state.filterType==="All" || b.type===state.filterType)
+    .sort((a,b2) => {
+      let av=a[state.sortKey], bv=b2[state.sortKey];
+      if (state.sortKey==="stake"||state.sortKey==="odds") { av=Number(av); bv=Number(bv); }
+      if (av<bv) return state.sortDir==="asc"?-1:1;
+      if (av>bv) return state.sortDir==="asc"?1:-1;
+      return 0;
+    });
+}
+
+// ── Event binding ──────────────────────────────────────────────────────────
+function bindEvents() {
+  // Nav
+  document.querySelectorAll("[data-nav]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const v = btn.dataset.nav;
+      state.view = v;
+      if (v==="add") { state.form=emptyForm(); state.editingId=null; }
+      state.importError=""; state.importCode="";
+      render();
+    });
+  });
+
+  // Import
+  const importInput = document.getElementById("importInput");
+  if (importInput) {
+    importInput.addEventListener("input", e => state.importCode = e.target.value);
+    importInput.addEventListener("keydown", e => { if(e.key==="Enter") doImport(); });
+  }
+  const doImportBtn = document.getElementById("doImport");
+  if (doImportBtn) doImportBtn.addEventListener("click", doImport);
+
+  // Form fields
+  document.querySelectorAll("[data-field]").forEach(el => {
+    el.addEventListener("input", e => {
+      state.form[e.target.dataset.field] = e.target.value;
+      // Re-render tax preview if stake/odds/result changed
+      if (["stake","odds","result"].includes(e.target.dataset.field)) render();
+    });
+    el.addEventListener("change", e => {
+      state.form[e.target.dataset.field] = e.target.value;
+      if (["stake","odds","result"].includes(e.target.dataset.field)) render();
+    });
+  });
+
+  // Save bet
+  const saveBetBtn = document.getElementById("saveBet");
+  if (saveBetBtn) saveBetBtn.addEventListener("click", () => {
+    const f = state.form;
+    if (!f.stake || !f.odds) return;
+    const newBet = { ...f, id: state.editingId || Date.now(), stake: Number(f.stake), odds: Number(f.odds) };
+    if (state.editingId) saveBets(state.bets.map(b => b.id===state.editingId ? newBet : b));
+    else saveBets([newBet, ...state.bets]);
+    state.editingId=null; state.form=emptyForm(); state.view="log";
+    render();
+  });
+
+  const cancelBtn = document.getElementById("cancelAdd");
+  if (cancelBtn) cancelBtn.addEventListener("click", () => { state.view="log"; state.editingId=null; state.form=emptyForm(); render(); });
+
+  // Log controls
+  const filterBM = document.getElementById("filterBM");
+  if (filterBM) filterBM.addEventListener("change", e => { state.filterBM=e.target.value; render(); });
+  const filterType = document.getElementById("filterType");
+  if (filterType) filterType.addEventListener("change", e => { state.filterType=e.target.value; render(); });
+  const sortKey = document.getElementById("sortKey");
+  if (sortKey) sortKey.addEventListener("change", e => { state.sortKey=e.target.value; render(); });
+  const sortDir = document.getElementById("sortDir");
+  if (sortDir) sortDir.addEventListener("click", () => { state.sortDir=state.sortDir==="asc"?"desc":"asc"; render(); });
+  const clearAll = document.getElementById("clearAll");
+  if (clearAll) clearAll.addEventListener("click", () => {
+    if (confirm("Delete ALL bets? This cannot be undone.")) { saveBets([]); try{localStorage.removeItem("kt_bets");}catch(e){} render(); }
+  });
+
+  // Result dropdowns
+  document.querySelectorAll("[data-result-id]").forEach(sel => {
+    sel.addEventListener("change", e => {
+      const id = Number(e.target.dataset.resultId);
+      saveBets(state.bets.map(b => b.id===id ? {...b, result:e.target.value} : b));
+      render();
+    });
+  });
+
+  // Edit buttons
+  document.querySelectorAll("[data-edit-id]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.editId);
+      const bet = state.bets.find(b=>b.id===id);
+      if (!bet) return;
+      state.form = { ...emptyForm(), ...bet, stake: String(bet.stake), odds: String(bet.odds) };
+      state.editingId = id;
+      state.view = "add";
+      render();
+    });
+  });
+
+  // Delete buttons
+  document.querySelectorAll("[data-del-id]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.delId);
+      if (confirm("Delete this bet?")) { saveBets(state.bets.filter(b=>b.id!==id)); render(); }
+    });
+  });
+
+  // Analysis group buttons
+  document.querySelectorAll("[data-group]").forEach(btn => {
+    btn.addEventListener("click", () => { state.filterGroup=btn.dataset.group; render(); });
+  });
+}
+
+function doImport() {
+  const code = state.importCode.trim();
+  if (!code) return;
+  try {
+    const parsed = parseImport(code);
+    state.form = { ...emptyForm(), ...parsed, stake: String(parsed.stake||""), odds: String(parsed.odds||"") };
+    state.importCode=""; state.importError="";
+    state.view="add";
+    render();
+  } catch(e) {
+    state.importError = "Invalid code. Copy the full IMPORT:... from Claude chat.";
+    render();
+  }
+}
+
+// Manual sync
+function manualSync() {
+  const btn = document.getElementById("syncBtn");
+  if (btn) { btn.textContent = "⟳ SYNCING..."; btn.style.color = "#ffb300"; }
+  dbLoad().then(cloudBets => {
+    if (cloudBets && cloudBets.length > 0) {
+      state.bets = cloudBets;
+      try { localStorage.setItem("kt_bets", JSON.stringify(cloudBets)); } catch(e) {}
+    }
+    render();
+    setTimeout(() => {
+      const b = document.getElementById("syncBtn");
+      if (b) { b.textContent = "✓ SYNCED"; b.style.color = "#00e676"; }
+      setTimeout(() => { const b2 = document.getElementById("syncBtn"); if(b2){b2.textContent="☁ SYNC";b2.style.color="#4fc3f7";} }, 2000);
+    }, 300);
+  }).catch(() => {
+    const b = document.getElementById("syncBtn");
+    if (b) { b.textContent = "✗ FAILED"; b.style.color = "#ff5252"; setTimeout(()=>{b.textContent="☁ SYNC";b.style.color="#4fc3f7";},2000); }
+  });
+}
+
+// Boot — load local first for instant display, then sync from Supabase
+render();
+dbLoad().then(cloudBets => {
+  if (cloudBets && cloudBets.length > 0) {
+    state.bets = cloudBets;
+    try { localStorage.setItem("kt_bets", JSON.stringify(cloudBets)); } catch(e) {}
+    render();
+  }
+}).catch(e => console.warn("Cloud sync failed", e));
+</script>
+</body>
+</html>
